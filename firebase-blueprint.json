@@ -1,0 +1,143 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Profil guru yang berdaftar menggunakan Google Authentication.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "createdAt"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Senarai mata pelajaran sekolah menengah KSSM/KBSM.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "active"]
+    },
+    "Resource": {
+      "title": "Resource",
+      "description": "Metadata bahan pengajaran MMI bagi Tingkatan 1 hingga Tingkatan 5.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 2000 },
+        "subjectId": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "form": { "type": "integer" },
+        "category": { "type": "string", "enum": ["Digital", "Bukan Digital"] },
+        "resourceType": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "externalUrl": { "type": "string", "maxLength": 1000 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "downloadCount": { "type": "integer" }
+      },
+      "required": [
+        "title",
+        "description",
+        "subjectId",
+        "form",
+        "category",
+        "resourceType",
+        "ownerUid",
+        "ownerName",
+        "createdAt",
+        "updatedAt",
+        "status",
+        "downloadCount"
+      ]
+    },
+    "DownloadLog": {
+      "title": "DownloadLog",
+      "description": "Rekod aktiviti muat turun atau capaian pautan bahan MMI.",
+      "type": "object",
+      "properties": {
+        "resourceId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "downloadedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["resourceId", "uid", "downloadedAt"]
+    },
+    "AnalyticsSummary": {
+      "title": "AnalyticsSummary",
+      "description": "Ringkasan agregat statistik pusat sumber MMI.",
+      "type": "object",
+      "properties": {
+        "totalResources": { "type": "integer" },
+        "totalDownloads": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["totalResources", "totalDownloads", "updatedAt"]
+    },
+    "ResourceFile": {
+      "title": "ResourceFile",
+      "description": "Metadata fail bahan MMI yang disimpan berpecahan apabila Firebase Storage belum diaktifkan.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 255 },
+        "mimeType": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "size": { "type": "integer" },
+        "chunkCount": { "type": "integer" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fileName", "mimeType", "size", "chunkCount", "ownerUid", "createdAt"]
+    },
+    "ResourceFileChunk": {
+      "title": "ResourceFileChunk",
+      "description": "Serpihan data base64 fail bahan MMI (bawah 700 KB setiap dokumen).",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer" },
+        "data": { "type": "string", "minLength": 1, "maxLength": 700000 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 }
+      },
+      "required": ["index", "data", "ownerUid"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profil pengguna guru (akses baca dan tulis terhad kepada pemilik UID sahaja)."
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Koleksi mata pelajaran aktif untuk penapisan katalog dan borang muat naik."
+    },
+    "/resources/{resourceId}": {
+      "schema": { "$ref": "#/entities/Resource" },
+      "description": "Koleksi utama bahan MMI yang diterbitkan oleh guru."
+    },
+    "/resource_files/{fileId}": {
+      "schema": { "$ref": "#/entities/ResourceFile" },
+      "description": "Metadata fail muat naik bahan MMI."
+    },
+    "/resource_files/{fileId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ResourceFileChunk" },
+      "description": "Serpihan kandungan fail bahan MMI."
+    },
+    "/downloads/{downloadId}": {
+      "schema": { "$ref": "#/entities/DownloadLog" },
+      "description": "Koleksi log muat turun bahan MMI."
+    },
+    "/analytics/{docId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSummary" },
+      "description": "Ringkasan analitik baca sahaja."
+    }
+  }
+}

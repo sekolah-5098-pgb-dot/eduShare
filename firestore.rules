@@ -1,0 +1,233 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable hardened primitives
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'photoURL', 'createdAt'])
+        && data.uid is string && data.uid == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 180
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSubject(data) {
+      return data.keys().hasAll(['id', 'name', 'active'])
+        && data.keys().hasOnly(['id', 'name', 'active', 'createdAt'])
+        && data.id is string && isValidId(data.id)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.active is bool
+        && (!('createdAt' in data) || data.createdAt is timestamp);
+    }
+
+    function isValidResource(data) {
+      return data.keys().hasAll([
+          'title', 'description', 'subjectId', 'form', 'category',
+          'resourceType', 'ownerUid', 'ownerName', 'createdAt',
+          'updatedAt', 'status', 'downloadCount'
+        ])
+        && data.keys().hasOnly([
+          'title', 'description', 'subjectId', 'form', 'category',
+          'resourceType', 'fileName', 'fileUrl', 'storagePath', 'externalUrl',
+          'ownerUid', 'ownerName', 'createdAt', 'updatedAt', 'status', 'downloadCount'
+        ])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 2000
+        && data.subjectId is string && isValidId(data.subjectId)
+        && data.form is int && data.form >= 1 && data.form <= 5
+        && data.category in ['Digital', 'Bukan Digital']
+        && data.resourceType is string && data.resourceType.size() >= 2 && data.resourceType.size() <= 60
+        && (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 255))
+        && (!('fileUrl' in data) || (data.fileUrl is string && data.fileUrl.size() <= 1000))
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 500))
+        && (!('externalUrl' in data) || (data.externalUrl is string && data.externalUrl.size() <= 1000))
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.status in ['published', 'draft']
+        && data.downloadCount is int && data.downloadCount >= 0;
+    }
+
+    function isValidDownload(data) {
+      return data.keys().hasAll(['resourceId', 'uid', 'downloadedAt'])
+        && data.keys().hasOnly(['resourceId', 'uid', 'downloadedAt'])
+        && data.resourceId is string && isValidId(data.resourceId)
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.downloadedAt is timestamp;
+    }
+
+    function isValidResourceFile(data) {
+      return data.keys().hasAll(['fileName', 'mimeType', 'size', 'chunkCount', 'ownerUid', 'createdAt'])
+        && data.keys().hasOnly(['fileName', 'mimeType', 'size', 'chunkCount', 'ownerUid', 'createdAt'])
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 255
+        && data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 128
+        && data.size is int && data.size >= 1 && data.size <= 5242880
+        && data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 12
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidResourceFileChunk(data) {
+      return data.keys().hasAll(['index', 'data', 'ownerUid'])
+        && data.keys().hasOnly(['index', 'data', 'ownerUid'])
+        && data.index is int && data.index >= 0 && data.index < 12
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 700000
+        && data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128;
+    }
+
+    // Users collection (PII isolated to owner only)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'photoURL']);
+      allow delete: if false;
+    }
+
+    // Subjects collection (publicly readable catalog taxonomy, authenticated teachers can add/toggle)
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId);
+      allow list: if true;
+      allow create: if isVerifiedUser()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().id == subjectId
+        && incoming().createdAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(subjectId)
+        && isValidSubject(incoming())
+        && incoming().id == existing().id
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'name']);
+      allow delete: if false;
+    }
+
+    // Resources collection
+    match /resources/{resourceId} {
+      allow get: if isValidId(resourceId)
+        && (existing().status == 'published' || isOwner(existing().ownerUid));
+      allow list: if existing().status == 'published'
+        || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'published'
+        && incoming().downloadCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/subjects/$(incoming().subjectId));
+
+      allow update: if isValidId(resourceId)
+        && isValidResource(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Owner edits their own resource metadata/file
+          (
+            isVerifiedUser()
+            && isOwner(existing().ownerUid)
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'subjectId', 'form', 'category',
+              'resourceType', 'fileName', 'fileUrl', 'storagePath',
+              'externalUrl', 'ownerName', 'updatedAt'
+            ])
+          ) || (
+            // Action 2: Increment downloadCount by exactly +1 on published resources
+            existing().status == 'published'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount'])
+            && incoming().downloadCount == existing().downloadCount + 1
+          )
+        );
+
+      allow delete: if isValidId(resourceId)
+        && isVerifiedUser()
+        && isOwner(existing().ownerUid);
+    }
+
+    // Downloads audit collection
+    match /downloads/{downloadId} {
+      allow get, list: if false;
+      allow create: if isValidId(downloadId)
+        && isValidDownload(incoming())
+        && incoming().downloadedAt == request.time
+        && exists(/databases/$(database)/documents/resources/$(incoming().resourceId))
+        && (
+          (isSignedIn() && incoming().uid == request.auth.uid)
+          || (!isSignedIn() && incoming().uid == 'anonymous')
+        );
+      allow update, delete: if false;
+    }
+
+    // Resource files fallback collection (chunked files when Cloud Storage is unavailable)
+    match /resource_files/{fileId} {
+      allow get: if isValidId(fileId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(fileId)
+        && isValidResourceFile(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser()
+        && isValidId(fileId)
+        && isOwner(existing().ownerUid);
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(fileId)
+          && isValidId(chunkId)
+          && exists(/databases/$(database)/documents/resource_files/$(fileId));
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(fileId)
+          && isValidId(chunkId)
+          && isValidResourceFileChunk(incoming())
+          && incoming().ownerUid == request.auth.uid
+          && get(/databases/$(database)/documents/resource_files/$(fileId)).data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if isVerifiedUser()
+          && isValidId(fileId)
+          && isValidId(chunkId)
+          && get(/databases/$(database)/documents/resource_files/$(fileId)).data.ownerUid == request.auth.uid;
+      }
+    }
+
+    // Analytics summary collection (read-only)
+    match /analytics/{docId} {
+      allow get, list: if true;
+      allow write: if false;
+    }
+  }
+}
